@@ -3,6 +3,10 @@ import bcrypt from "bcryptjs";
 const prisma = new PrismaClient();
 
 async function main() {
+  if (process.env.NODE_ENV === "production" && process.env.ALLOW_DEMO_SEED !== "true") {
+    console.error("Refusing to seed demo data in production. Set ALLOW_DEMO_SEED=true to override.");
+    process.exit(1);
+  }
   const demoSeller = await prisma.user.upsert({
     where: { email: "demo-seller@malilink.example" },
     update: {},
@@ -49,4 +53,4 @@ async function main() {
   }
   console.log("Demo listings seeded. The demo seller account is for local demonstration only; change/remove its credentials before any shared environment.");
 }
-main().finally(() => prisma.$disconnect());
+main().catch(e => { console.error(e); process.exitCode = 1; }).finally(() => prisma.$disconnect());

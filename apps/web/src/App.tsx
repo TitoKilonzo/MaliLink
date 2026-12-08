@@ -20,8 +20,8 @@ function Header() {
     <Link to="/" className="brand"><span className="brand-mark">M</span><span>Mali<span className="green">Link</span></span></Link>
     <nav className={open ? "nav nav-open" : "nav"}>
       <Link to="/properties">Explore properties</Link>
-      <a href="#how-it-works">How it works</a>
-      <a href="#trust">Our verification</a>
+      <Link to="/how-it-works">How it works</Link>
+      <Link to="/how-it-works">Our verification</Link>
       <Link to="/sell">List a property</Link>
     </nav>
     <div className="header-actions"><InstallButton /><Link className="button button-quiet desktop-only" to="/login">Sign in</Link><Link className="button button-primary" to="/register">Get started <ArrowRight size={16}/></Link></div>
@@ -35,11 +35,30 @@ const demoCards = [
   { id:"d3", title:"Modern commercial building", type:"COMMERCIAL", place:"Westlands, Nairobi", price:"KES 64M", size:"Commercial property", image:"https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?w=900&q=85", note:"Illustrative preview" }
 ];
 
-function PropertyCard({ item }: { item: any }) {
-  const image = item.image ?? "https://images.unsplash.com/photo-1600607687939-ce8a6c25118c?w=900&q=85";
+const FALLBACK_IMAGE = "https://images.unsplash.com/photo-1600607687939-ce8a6c25118c?w=900&q=85";
+
+function normalise(item: any) {
+  const p = item.property;
+  if (!p) return item; // demo card, already display-ready
+  const size = [p.sizeValue ? Number(p.sizeValue).toLocaleString() : null, p.sizeUnit?.replace("_", " ")].filter(Boolean).join(" ");
+  const rooms = p.bedrooms != null ? `${p.bedrooms} bed${p.bathrooms != null ? ` · ${p.bathrooms} bath` : ""}` : "";
+  return {
+    id: item.id,
+    title: p.title,
+    type: p.type,
+    place: [p.location?.locality, p.location?.county].filter(Boolean).join(", "),
+    price: `${item.currency ?? "KES"} ${Number(item.price).toLocaleString()}`,
+    size: [rooms, size].filter(Boolean).join(" · ") || "Details on request",
+    image: p.media?.find((m: any) => /^https?:\/\//.test(m.storageKey))?.storageKey ?? FALLBACK_IMAGE,
+    note: item.note ?? "Listed"
+  };
+}
+
+function PropertyCard({ item: raw }: { item: any }) {
+  const item = normalise(raw);
   return <article className="property-card">
-    <div className="property-image"><img src={image} alt="" loading="lazy"/><span className="image-tag">{item.note ?? "New listing"}</span><button className="save-button" aria-label="Save property">♡</button></div>
-    <div className="property-content"><div className="eyebrow">{item.type}</div><h3>{item.title ?? item.property?.title}</h3><p className="location"><MapPin size={14}/>{item.place ?? `${item.property?.location?.locality}, ${item.property?.location?.county}`}</p><div className="property-meta">{item.size ?? `${item.property?.sizeValue ?? "—"} ${item.property?.sizeUnit ?? ""}`}</div><div className="property-bottom"><strong>{item.price ?? `${item.currency} ${Number(item.price).toLocaleString()}`}</strong><Link to="/properties">View details <ArrowRight size={14}/></Link></div></div>
+    <div className="property-image"><img src={item.image} alt={item.title ?? ""} loading="lazy"/><span className="image-tag">{item.note}</span><button className="save-button" aria-label="Save property">♡</button></div>
+    <div className="property-content"><div className="eyebrow">{item.type}</div><h3>{item.title}</h3><p className="location"><MapPin size={14}/>{item.place}</p><div className="property-meta">{item.size}</div><div className="property-bottom"><strong>{item.price}</strong><Link to="/properties">View details <ArrowRight size={14}/></Link></div></div>
   </article>;
 }
 
@@ -48,6 +67,7 @@ function Home() {
   const [loading, setLoading] = useState(true);
   useEffect(() => { getListings().then(data => { if (data.length) setItems(data); }).catch(() => undefined).finally(() => setLoading(false)); }, []);
   return <>
+    <Header/>
     <section className="hero">
       <div className="hero-copy">
         <div className="pill"><span className="pulse"/> A clearer way to invest back home</div>
@@ -74,8 +94,9 @@ function Properties() {
   const [search, setSearch] = useState("");
   useEffect(() => { getListings().then(setListings).catch(() => setListings(demoCards)); }, []);
   const shown = (listings.length ? listings : demoCards).filter(item => {
-    const itemType = item.type ?? item.property?.type;
-    const title = item.title ?? item.property?.title ?? "";
+    const n = normalise(item);
+    const itemType = n.type;
+    const title = n.title ?? "";
     return (type === "ALL" || type === itemType) && title.toLowerCase().includes(search.toLowerCase());
   });
   return <><Header/><main className="page-main"><div className="eyebrow">PROPERTY MARKETPLACE</div><h1>Explore property in <span className="green">Kenya.</span></h1><p className="page-lead">Search land, residential and commercial opportunities.</p><div className="filter-bar"><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search property title…"/><select value={type} onChange={e=>setType(e.target.value)}><option value="ALL">All categories</option><option value="LAND">Land</option><option value="RESIDENTIAL">Residential</option><option value="COMMERCIAL">Commercial</option></select><SlidersHorizontal/></div><div className="property-grid">{shown.map(item=><PropertyCard key={item.id} item={item}/>)}</div>{shown.length===0 && <div className="empty-state">No matching properties yet. Try another search.</div>}</main><Footer/></>;
@@ -87,12 +108,12 @@ function Auth({ mode }: { mode: "login" | "register" }) {
     e.preventDefault(); setBusy(true); setError("");
     const form = new FormData(e.currentTarget);
     try {
-      if (mode === "register") await registerAccount({ fullName:String(form.get("name")), email:String(form.get("email")), password:String(form.get("password")) });
+      if (mode === "register") await registerAccount({ fullName:String(form.get("name")), email:String(form.get("email")), password:String(form.get("password")), accountType:String(form.get("accountType")) === "SELLER" ? "SELLER" : "BUYER" });
       else { const data = await login({ email:String(form.get("email")), password:String(form.get("password")) }); sessionStorage.setItem("malilink_access_token", data.token); }
-      navigate("/");
+      navigate(mode === "register" ? "/login" : "/");
     } catch (err) { setError(err instanceof Error ? err.message : "Something went wrong."); } finally { setBusy(false); }
   };
-  return <div className="auth-layout"><Link to="/" className="back-link">← Back to MaliLink</Link><div className="auth-card"><div className="brand"><span className="brand-mark">M</span><span>Mali<span className="green">Link</span></span></div><div className="eyebrow">{mode==="login"?"WELCOME BACK":"START YOUR JOURNEY"}</div><h1>{mode==="login"?"Sign in to your account":"Create your account"}</h1><p>{mode==="login"?"Continue your property journey.":"Discover property with more clarity and confidence."}</p><form onSubmit={submit}>{mode==="register"&&<label>Full name<input name="name" required minLength={2} autoComplete="name"/></label>}<label>Email address<input type="email" name="email" required autoComplete="email"/></label><label>Password<input type="password" name="password" required minLength={12} autoComplete={mode==="login"?"current-password":"new-password"}/><small>Use at least 12 characters.</small></label>{error&&<div className="form-error">{error}</div>}<button className="button button-primary full" disabled={busy}>{busy?"Please wait…":mode==="login"?"Sign in":"Create account"} <ArrowRight size={16}/></button></form><p className="auth-switch">{mode==="login"?"New to MaliLink?":"Already have an account?"} <Link to={mode==="login"?"/register":"/login"}>{mode==="login"?"Create an account":"Sign in"}</Link></p><small className="legal-note">By continuing, you agree to the applicable terms and privacy notice. Production identity verification requires configured providers.</small></div></div>;
+  return <div className="auth-layout"><Link to="/" className="back-link">← Back to MaliLink</Link><div className="auth-card"><div className="brand"><span className="brand-mark">M</span><span>Mali<span className="green">Link</span></span></div><div className="eyebrow">{mode==="login"?"WELCOME BACK":"START YOUR JOURNEY"}</div><h1>{mode==="login"?"Sign in to your account":"Create your account"}</h1><p>{mode==="login"?"Continue your property journey.":"Discover property with more clarity and confidence."}</p><form onSubmit={submit}>{mode==="register"&&<label>Full name<input name="name" required minLength={2} autoComplete="name"/></label>}{mode==="register"&&<label>I want to<select name="accountType" defaultValue={new URLSearchParams(window.location.search).get("role")==="seller"?"SELLER":"BUYER"}><option value="BUYER">Buy or invest in property</option><option value="SELLER">List a property</option></select></label>}<label>Email address<input type="email" name="email" required autoComplete="email"/></label><label>Password<input type="password" name="password" required minLength={12} maxLength={72} autoComplete={mode==="login"?"current-password":"new-password"}/><small>Use at least 12 characters.</small></label>{error&&<div className="form-error">{error}</div>}<button className="button button-primary full" disabled={busy}>{busy?"Please wait…":mode==="login"?"Sign in":"Create account"} <ArrowRight size={16}/></button></form><p className="auth-switch">{mode==="login"?"New to MaliLink?":"Already have an account?"} <Link to={mode==="login"?"/register":"/login"}>{mode==="login"?"Create an account":"Sign in"}</Link></p><small className="legal-note">By continuing, you agree to the applicable terms and privacy notice. Production identity verification requires configured providers.</small></div></div>;
 }
 
 function HowItWorks() {
@@ -100,9 +121,9 @@ function HowItWorks() {
 }
 
 function Sell() {
-  return <><Header/><main className="page-main narrow"><div className="eyebrow">FOR PROPERTY OWNERS</div><h1>List with <span className="green">clarity.</span></h1><p className="page-lead">Create a seller account to submit land, residential or commercial property. Listings enter review before publication.</p><div className="notice"><Building2/><p>Seller onboarding and property submission are available through the authenticated API foundation. The guided listing form and document vault are part of the next implementation increment.</p></div><Link to="/register" className="button button-primary">Create seller account <ArrowRight size={16}/></Link></main><Footer/></>;
+  return <><Header/><main className="page-main narrow"><div className="eyebrow">FOR PROPERTY OWNERS</div><h1>List with <span className="green">clarity.</span></h1><p className="page-lead">Create a seller account to submit land, residential or commercial property. Listings enter review before publication.</p><div className="notice"><Building2/><p>Seller onboarding and property submission are available through the authenticated API foundation. The guided listing form and document vault are part of the next implementation increment.</p></div><Link to="/register?role=seller" className="button button-primary">Create seller account <ArrowRight size={16}/></Link></main><Footer/></>;
 }
 
 export default function App() {
-  return <Routes><Route path="/" element={<Home/>}/><Route path="/properties" element={<Properties/>}/><Route path="/login" element={<Auth mode="login"/>}/><Route path="/register" element={<Auth mode="register"/>}/><Route path="/how-it-works" element={<HowItWorks/>}/><Route path="/sell" element={<Sell/>}/><Route path="*" element={<Home/>}/></Routes></>;
+  return <Routes><Route path="/" element={<Home/>}/><Route path="/properties" element={<Properties/>}/><Route path="/login" element={<Auth mode="login"/>}/><Route path="/register" element={<Auth mode="register"/>}/><Route path="/how-it-works" element={<HowItWorks/>}/><Route path="/sell" element={<Sell/>}/><Route path="*" element={<Home/>}/></Routes>;
 }

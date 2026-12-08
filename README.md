@@ -26,7 +26,7 @@ This repository provides a deployable marketplace MVP foundation. It does **not*
 - Docker (optional)
 
 ## Local setup
-1. Copy `.env.example` to `.env` and set secrets.
+1. Copy `.env.example` to `.env` and set `JWT_ACCESS_SECRET` (32+ chars).
 2. Start services: `docker compose up -d postgres redis`
 3. Install: `npm install`
 4. Generate Prisma client: `npm run db:generate`
@@ -34,23 +34,18 @@ This repository provides a deployable marketplace MVP foundation. It does **not*
 6. Seed demo data: `npm run db:seed`
 7. Start all apps: `npm run dev`
 
-Frontend: http://localhost:5173
+Frontend: http://localhost:5173 (proxies /api to the API)
 API: http://localhost:4000
 Health: http://localhost:4000/health
 
 Demo account is not enabled by default. Register through the application. Seeded listings are public sample data and are clearly marked as demo inventory.
 
 ## Render deployment
-This monorepo includes `render.yaml`. In Render:
-1. Connect the Git repository.
-2. Create services from the Blueprint.
-3. Set `APP_ORIGIN` to the deployed frontend URL.
-4. Set strong `JWT_ACCESS_SECRET` and `COOKIE_SECRET` values.
-5. Set `DATABASE_URL` and `REDIS_URL` from Render managed services.
-6. Run the API migration command before serving traffic: `npm run db:deploy`.
-7. Configure the frontend `VITE_API_URL` to the public API URL ending in `/api`.
+1. Push this repo to GitHub/GitLab.
+2. In Render: New > Blueprint > select the repo. `render.yaml` creates the web service and Postgres.
+3. Done. Secrets are generated, migrations run automatically before each release, and the API serves the web app.
 
-The Blueprint uses a persistent PostgreSQL database and Redis. Review plan sizes, regions, backups and costs before production use.
+Details and optional steps (demo seed, split deploy, worker): `docs/operations/render.md`.
 
 ## PWA
 The app is installable on supported browsers over HTTPS. The service worker caches the app shell only; authenticated API responses and private documents are never cached. Android users can use the browser's Install app option or the in-app install prompt when supported.

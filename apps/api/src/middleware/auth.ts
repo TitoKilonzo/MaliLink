@@ -1,6 +1,9 @@
 import type { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
 
+export const JWT_ISSUER = "malilink-api";
+export const JWT_AUDIENCE = "malilink-web";
+
 export interface AuthRequest extends Request { user?: { id: string; roles: string[] } }
 
 export function requireAuth(req: AuthRequest, res: Response, next: NextFunction) {
@@ -10,7 +13,8 @@ export function requireAuth(req: AuthRequest, res: Response, next: NextFunction)
   try {
     const secret = process.env.JWT_ACCESS_SECRET;
     if (!secret) throw new Error("Missing auth configuration");
-    const payload = jwt.verify(token, secret) as { sub: string; roles?: string[] };
+    const payload = jwt.verify(token, secret, { algorithms: ["HS256"], issuer: JWT_ISSUER, audience: JWT_AUDIENCE }) as { sub?: string; roles?: string[] };
+    if (!payload.sub) throw new Error("Token has no subject");
     req.user = { id: payload.sub, roles: payload.roles ?? [] };
     next();
   } catch {

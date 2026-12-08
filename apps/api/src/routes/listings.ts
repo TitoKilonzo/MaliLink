@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
@@ -5,25 +6,29 @@ import { requireAuth, requireRole, type AuthRequest } from "../middleware/auth.j
 
 export const listingsRouter = Router();
 
+const listQuery = z.object({
+  page: z.coerce.number().int().min(1).max(10000).catch(1),
+  limit: z.coerce.number().int().min(1).max(24).catch(12),
+  type: z.enum(["LAND", "RESIDENTIAL", "COMMERCIAL"]).optional().catch(undefined),
+  county: z.string().trim().max(80).optional().catch(undefined),
+  search: z.string().trim().max(80).optional().catch(undefined)
+});
+
 listingsRouter.get("/", async (req, res, next) => {
   try {
-    const page = Math.max(1, Number(req.query.page ?? 1));
-    const limit = Math.min(24, Math.max(1, Number(req.query.limit ?? 12)));
-    const type = typeof req.query.type === "string" ? req.query.type : undefined;
-    const county = typeof req.query.county === "string" ? req.query.county : undefined;
-    const search = typeof req.query.search === "string" ? req.query.search.trim().slice(0, 80) : undefined;
+    const { page, limit, type, county, search } = listQuery.parse(req.query);
     const where = {
       status: "PUBLISHED" as const,
       property: {
-        ...(type && ["LAND", "RESIDENTIAL", "COMMERCIAL"].includes(type) ? { type: type as "LAND" | "RESIDENTIAL" | "COMMERCIAL" } : {}),
+        ...(type ? { type } : {}),
         ...(county ? { location: { county: { contains: county, mode: "insensitive" as const } } } : {}),
         ...(search ? { title: { contains: search, mode: "insensitive" as const } } : {})
       }
     };
     const [items, total] = await prisma.$transaction([
       prisma.listing.findMany({
-        where, skip: (page - 1) * limit, take: limit, orderBy: { publishedAt: "desc" },
-        include: { property: { include: { location: true, media: true } } }
+        where, skip: (page - 1) * limit, take: limit, orderBy: [{ publishedAt: "desc" }, { id: "asc" }],
+        include: { property: { include: { location: true, media: { orderBy: { sortOrder: "asc" } } } } }
       }),
       prisma.listing.count({ where })
     ]);
@@ -31,15 +36,28 @@ listingsRouter.get("/", async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
+listingsRouter.get("/:id", async (req, res, next) => {
+  try {
+    const id = z.string().uuid().safeParse(req.params.id);
+    if (!id.success) return res.status(404).json({ error: { code: "NOT_FOUND", message: "The requested resource was not found." } });
+    const listing = await prisma.listing.findFirst({
+      where: { id: id.data, status: "PUBLISHED" },
+      include: { property: { include: { location: true, media: { orderBy: { sortOrder: "asc" } } } } }
+    });
+    if (!listing) return res.status(404).json({ error: { code: "NOT_FOUND", message: "The requested resource was not found." } });
+    return res.json({ data: listing });
+  } catch (error) { next(error); }
+});
+
 const createSchema = z.object({
-  title: z.string().min(5).max(120),
-  description: z.string().min(30).max(5000),
+  title: z.string().trim().min(5).max(120),
+  description: z.string().trim().min(30).max(5000),
   type: z.enum(["LAND", "RESIDENTIAL", "COMMERCIAL"]),
-  county: z.string().min(2).max(80),
-  locality: z.string().min(2).max(100),
+  county: z.string().trim().min(2).max(80),
+  locality: z.string().trim().min(2).max(100),
   price: z.number().positive().max(100000000000),
-  sizeValue: z.number().positive().optional(),
-  sizeUnit: z.string().max(30).optional(),
+  sizeValue: z.number().positive().max(1e12).optional(),
+  sizeUnit: z.string().trim().max(30).optional(),
   bedrooms: z.number().int().min(0).max(50).optional(),
   bathrooms: z.number().int().min(0).max(50).optional()
 });
@@ -53,13 +71,16 @@ listingsRouter.post("/", requireAuth, requireRole("SELLER", "ADMIN"), async (req
       const location = await tx.location.create({ data: { county: data.county, locality: data.locality } });
       const property = await tx.property.create({
         data: {
-          reference: `ML-${Date.now().toString(36).toUpperCase()}`,
+          reference: `ML-${randomBytes(5).toString("hex").toUpperCase()}`,
           title: data.title, description: data.description, type: data.type,
-          sizeValue: data.sizeValue, sizeUnit: data.sizeUnit,
-          bedrooms: data.bedrooms, bathrooms: data.bathrooms, locationId: location.id
+          sizeValue: data.sizeValue ?? null, sizeUnit: data.sizeUnit ?? null,
+          bedrooms: data.bedrooms ?? null, bathrooms: data.bathrooms ?? null, locationId: location.id
         }
       });
-      return tx.listing.create({ data: { propertyId: property.id, sellerId: req.user!.id, price: data.price, status: "PENDING_REVIEW" }, include: { property: { include: { location: true } } } });
+      return tx.listing.create({
+        data: { propertyId: property.id, sellerId: req.user!.id, price: data.price, status: "PENDING_REVIEW" },
+        include: { property: { include: { location: true } } }
+      });
     });
     return res.status(201).json({ data: created });
   } catch (error) { next(error); }
