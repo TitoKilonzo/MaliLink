@@ -1,0 +1,26 @@
+import express from "express";
+import helmet from "helmet";
+import cors from "cors";
+import rateLimit from "express-rate-limit";
+import pinoHttp from "pino-http";
+import { logger } from "./lib/logger.js";
+import { authRouter } from "./routes/auth.js";
+import { listingsRouter } from "./routes/listings.js";
+import { healthRouter } from "./routes/health.js";
+import { errorHandler, notFound } from "./middleware/errors.js";
+
+export const app = express();
+app.disable("x-powered-by");
+app.set("trust proxy", 1);
+app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
+app.use(cors({ origin: (process.env.APP_ORIGIN ?? "http://localhost:5173").split(",").map(x => x.trim()), credentials: true }));
+app.use(express.json({ limit: "1mb" }));
+app.use(pinoHttp({ logger }));
+app.use("/api", rateLimit({ windowMs: 15 * 60 * 1000, limit: 300, standardHeaders: "draft-7", legacyHeaders: false }));
+app.use("/api/auth", rateLimit({ windowMs: 15 * 60 * 1000, limit: 15, standardHeaders: "draft-7", legacyHeaders: false }));
+app.get("/", (_req, res) => res.json({ service: "MaliLink API", version: "1.0.0" }));
+app.use("/health", healthRouter);
+app.use("/api/auth", authRouter);
+app.use("/api/listings", listingsRouter);
+app.use(notFound);
+app.use(errorHandler);

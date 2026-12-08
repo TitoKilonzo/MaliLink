@@ -1,0 +1,243 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserStatus { ACTIVE PENDING_SUSPENDED SUSPENDED }
+enum UserRole { BUYER SELLER PROFESSIONAL ADMIN COMPLIANCE }
+enum PropertyType { LAND RESIDENTIAL COMMERCIAL }
+enum ListingStatus { DRAFT PENDING_REVIEW PUBLISHED RESERVED SOLD REJECTED ARCHIVED }
+enum VerificationStatus { NOT_STARTED IN_PROGRESS NEEDS_REVIEW PASSED FAILED EXPIRED }
+enum CheckResult { PENDING PASSED FAILED NEEDS_REVIEW NOT_APPLICABLE }
+enum OfferStatus { SUBMITTED COUNTERED ACCEPTED REJECTED WITHDRAWN EXPIRED }
+enum TransactionStatus { INITIATED LEGAL_REVIEW AGREEMENT_APPROVED PAYMENT_PENDING PAYMENT_CONFIRMED TRANSFER_IN_PROGRESS REGISTRATION_PENDING COMPLETED ON_HOLD DISPUTED CANCELLED REFUND_PENDING REFUNDED }
+enum PaymentStatus { CREATED PENDING SUCCEEDED FAILED CANCELLED REFUNDED }
+enum MediaType { IMAGE VIDEO FLOORPLAN }
+
+model User {
+  id           String       @id @default(uuid()) @db.Uuid
+  email        String       @unique
+  phone        String?      @unique
+  passwordHash String
+  fullName     String
+  status       UserStatus   @default(ACTIVE)
+  roles        UserRole[]   @default([BUYER])
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  seller       SellerProfile?
+  professional ProfessionalProfile?
+  listings     Listing[]    @relation("ListingSeller")
+  offers       Offer[]
+  buyerTx      Transaction[] @relation("BuyerTransactions")
+  sellerTx     Transaction[] @relation("SellerTransactions")
+  auditLogs    AuditLog[]
+}
+
+model SellerProfile {
+  id                 String   @id @default(uuid()) @db.Uuid
+  userId             String   @unique @db.Uuid
+  sellerType         String   @default("INDIVIDUAL")
+  identityStatus     String   @default("PENDING")
+  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model ProfessionalProfile {
+  id             String   @id @default(uuid()) @db.Uuid
+  userId         String   @unique @db.Uuid
+  profession     String
+  licenseNumber  String?
+  credentialStatus String @default("PENDING")
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  assignments    ProfessionalAssignment[]
+}
+
+model Location {
+  id          String   @id @default(uuid()) @db.Uuid
+  countryCode String   @default("KE")
+  countryName String   @default("Kenya")
+  county      String
+  subCounty   String?
+  locality    String
+  latitude    Decimal? @db.Decimal(10, 7)
+  longitude   Decimal? @db.Decimal(10, 7)
+  properties  Property[]
+  @@index([countryCode, county, locality])
+}
+
+model Property {
+  id             String       @id @default(uuid()) @db.Uuid
+  reference      String       @unique
+  type           PropertyType
+  title          String
+  description    String
+  sizeValue      Decimal?     @db.Decimal(14, 2)
+  sizeUnit       String?
+  bedrooms       Int?
+  bathrooms      Int?
+  locationId     String       @db.Uuid
+  approximateMap Boolean      @default(true)
+  location       Location     @relation(fields: [locationId], references: [id])
+  listings       Listing[]
+  media          PropertyMedia[]
+  verifications VerificationCase[]
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  @@index([type, locationId])
+}
+
+model PropertyMedia {
+  id         String    @id @default(uuid()) @db.Uuid
+  propertyId String    @db.Uuid
+  storageKey String
+  mediaType  MediaType @default(IMAGE)
+  altText    String?
+  sortOrder  Int       @default(0)
+  property   Property  @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+}
+
+model Listing {
+  id          String        @id @default(uuid()) @db.Uuid
+  propertyId  String        @db.Uuid
+  sellerId    String        @db.Uuid
+  price       Decimal       @db.Decimal(16, 2)
+  currency    String        @default("KES")
+  status      ListingStatus @default(DRAFT)
+  featured    Boolean       @default(false)
+  publishedAt DateTime?
+  property    Property      @relation(fields: [propertyId], references: [id])
+  seller      User          @relation("ListingSeller", fields: [sellerId], references: [id])
+  offers      Offer[]
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  @@index([status, publishedAt])
+  @@index([price, currency])
+  @@index([createdAt])
+}
+
+model VerificationCase {
+  id          String             @id @default(uuid()) @db.Uuid
+  propertyId  String             @db.Uuid
+  reference   String             @unique
+  status      VerificationStatus @default(NOT_STARTED)
+  summary     String?
+  startedAt   DateTime?
+  completedAt DateTime?
+  property    Property           @relation(fields: [propertyId], references: [id])
+  checks      VerificationCheck[]
+  assignments ProfessionalAssignment[]
+  createdAt   DateTime           @default(now())
+  @@index([status, createdAt])
+}
+
+model VerificationCheck {
+  id          String       @id @default(uuid()) @db.Uuid
+  caseId      String       @db.Uuid
+  checkType   String
+  result      CheckResult  @default(PENDING)
+  findings    String?
+  evidenceRef String?
+  checkedAt   DateTime?
+  case        VerificationCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  @@index([caseId, checkType])
+}
+
+model ProfessionalAssignment {
+  id             String @id @default(uuid()) @db.Uuid
+  caseId         String @db.Uuid
+  professionalId String @db.Uuid
+  status         String @default("ASSIGNED")
+  case           VerificationCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  professional   ProfessionalProfile @relation(fields: [professionalId], references: [id])
+  @@unique([caseId, professionalId])
+}
+
+model Offer {
+  id        String      @id @default(uuid()) @db.Uuid
+  listingId String      @db.Uuid
+  buyerId   String      @db.Uuid
+  amount    Decimal     @db.Decimal(16, 2)
+  currency  String      @default("KES")
+  message   String?
+  status    OfferStatus @default(SUBMITTED)
+  listing   Listing     @relation(fields: [listingId], references: [id])
+  buyer     User        @relation(fields: [buyerId], references: [id])
+  transaction Transaction?
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+  @@index([listingId, status])
+  @@index([buyerId, createdAt])
+}
+
+model Transaction {
+  id          String            @id @default(uuid()) @db.Uuid
+  reference   String            @unique
+  offerId     String            @unique @db.Uuid
+  buyerId     String            @db.Uuid
+  sellerId    String            @db.Uuid
+  status      TransactionStatus @default(INITIATED)
+  currency    String            @default("KES")
+  agreedPrice Decimal           @db.Decimal(16, 2)
+  offer       Offer             @relation(fields: [offerId], references: [id])
+  buyer       User              @relation("BuyerTransactions", fields: [buyerId], references: [id])
+  seller      User              @relation("SellerTransactions", fields: [sellerId], references: [id])
+  milestones  TransactionMilestone[]
+  payments    Payment[]
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+  @@index([buyerId, status])
+  @@index([sellerId, status])
+}
+
+model TransactionMilestone {
+  id            String @id @default(uuid()) @db.Uuid
+  transactionId String @db.Uuid
+  name          String
+  status        String @default("PENDING")
+  completedAt   DateTime?
+  notes         String?
+  transaction  Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  @@index([transactionId, status])
+}
+
+model Payment {
+  id                String        @id @default(uuid()) @db.Uuid
+  transactionId     String        @db.Uuid
+  provider          String
+  providerReference String?       @unique
+  amount            Decimal       @db.Decimal(16, 2)
+  currency          String        @default("KES")
+  status            PaymentStatus @default(CREATED)
+  idempotencyKey    String        @unique
+  transaction       Transaction   @relation(fields: [transactionId], references: [id])
+  events            PaymentEvent[]
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+  @@index([transactionId, status])
+}
+
+model PaymentEvent {
+  id              String   @id @default(uuid()) @db.Uuid
+  paymentId       String   @db.Uuid
+  providerEventId String   @unique
+  eventType       String
+  payloadHash     String
+  receivedAt      DateTime @default(now())
+  payment         Payment  @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+}
+
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  actorId    String?  @db.Uuid
+  action     String
+  entityType String
+  entityId   String
+  metadata   Json?
+  createdAt  DateTime @default(now())
+  actor      User?    @relation(fields: [actorId], references: [id])
+  @@index([entityType, entityId, createdAt])
+  @@index([actorId, createdAt])
+}
