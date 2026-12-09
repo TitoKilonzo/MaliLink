@@ -52,6 +52,7 @@ Details and optional steps (demo seed, split deploy, worker): `docs/operations/r
 - **Sellers** create listings (they enter `PENDING_REVIEW`) and see their own listings, paged.
 - **Admins** review pending listings (Publish / Reject). Only published listings appear on `/properties`.
 - Make the first admin after registering: `npm run make-admin -- you@example.com` (on Render: run it in the service Shell). Sign out and in again afterwards.
+- The dashboard has a sidebar layout: Overview (stats), My listings (status tabs, search, paging), New listing, and for admins a Review queue.
 - Lists are paged server-side: `?page=` and `?limit=` on `/api/listings`, `/api/listings/mine` and `/api/admin/listings`; `/properties` keeps page, category and search in the URL.
 
 ## PWA

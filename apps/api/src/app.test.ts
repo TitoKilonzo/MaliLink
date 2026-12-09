@@ -89,6 +89,24 @@ describe("session, admin and pagination guards", () => {
   });
 });
 
+describe("stats guards", () => {
+  it("requires auth for seller and admin stats", async () => {
+    expect((await request(app).get("/api/listings/mine/stats")).status).toBe(401);
+    expect((await request(app).get("/api/admin/stats")).status).toBe(401);
+  });
+  it("forbids buyers from seller stats", async () => {
+    expect((await request(app).get("/api/listings/mine/stats").set("Authorization", `Bearer ${token(["BUYER"])}`)).status).toBe(403);
+  });
+});
+
+describe("statusCounts", () => {
+  it("fills missing statuses with zero and totals", async () => {
+    const { statusCounts } = await import("./lib/pagination.js");
+    const c = statusCounts([{ status: "PUBLISHED", _count: { _all: 3 } }, { status: "REJECTED", _count: { _all: 1 } }]);
+    expect(c).toMatchObject({ PUBLISHED: 3, REJECTED: 1, PENDING_REVIEW: 0, total: 4 });
+  });
+});
+
 describe("pageMeta", () => {
   it("computes pages and neighbours", async () => {
     const { pageMeta } = await import("./lib/pagination.js");

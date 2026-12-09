@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
-import { pageMeta, pageQuery } from "../lib/pagination.js";
+import { pageMeta, pageQuery, statusCounts } from "../lib/pagination.js";
 import { requireAuth, requireRole, type AuthRequest } from "../middleware/auth.js";
 
 export const listingsRouter = Router();
@@ -36,11 +36,20 @@ listingsRouter.get("/", async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
+const mineQuery = pageQuery.extend({
+  status: z.enum(["PENDING_REVIEW", "PUBLISHED", "REJECTED"]).optional().catch(undefined),
+  search: z.string().trim().max(80).optional().catch(undefined)
+});
+
 // The signed-in seller's own listings, any status.
 listingsRouter.get("/mine", requireAuth, requireRole("SELLER", "ADMIN"), async (req: AuthRequest, res, next) => {
   try {
-    const { page, limit } = pageQuery.parse(req.query);
-    const where = { sellerId: req.user!.id };
+    const { page, limit, status, search } = mineQuery.parse(req.query);
+    const where = {
+      sellerId: req.user!.id,
+      ...(status ? { status } : {}),
+      ...(search ? { property: { title: { contains: search, mode: "insensitive" as const } } } : {})
+    };
     const [items, total] = await prisma.$transaction([
       prisma.listing.findMany({
         where, skip: (page - 1) * limit, take: limit, orderBy: [{ createdAt: "desc" }, { id: "asc" }],
@@ -49,6 +58,13 @@ listingsRouter.get("/mine", requireAuth, requireRole("SELLER", "ADMIN"), async (
       prisma.listing.count({ where })
     ]);
     return res.json({ data: items, pagination: pageMeta(page, limit, total) });
+  } catch (error) { next(error); }
+});
+
+listingsRouter.get("/mine/stats", requireAuth, requireRole("SELLER", "ADMIN"), async (req: AuthRequest, res, next) => {
+  try {
+    const rows = await prisma.listing.groupBy({ by: ["status"], where: { sellerId: req.user!.id }, _count: { _all: true } });
+    return res.json({ data: statusCounts(rows) });
   } catch (error) { next(error); }
 });
 

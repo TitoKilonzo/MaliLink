@@ -1,7 +1,7 @@
 import { Router, type NextFunction, type Response } from "express";
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
-import { pageMeta, pageQuery } from "../lib/pagination.js";
+import { pageMeta, pageQuery, statusCounts } from "../lib/pagination.js";
 import { requireAuth, type AuthRequest } from "../middleware/auth.js";
 
 export const adminRouter = Router();
@@ -20,13 +20,27 @@ async function requireAdmin(req: AuthRequest, res: Response, next: NextFunction)
 adminRouter.use(requireAuth, requireAdmin);
 
 const queueQuery = pageQuery.extend({
-  status: z.enum(["PENDING_REVIEW", "PUBLISHED", "REJECTED"]).catch("PENDING_REVIEW")
+  status: z.enum(["PENDING_REVIEW", "PUBLISHED", "REJECTED", "ALL"]).catch("PENDING_REVIEW"),
+  search: z.string().trim().max(80).optional().catch(undefined)
+});
+
+adminRouter.get("/stats", async (_req, res, next) => {
+  try {
+    const [rows, users] = await Promise.all([
+      prisma.listing.groupBy({ by: ["status"], _count: { _all: true } }),
+      prisma.user.count()
+    ]);
+    return res.json({ data: { ...statusCounts(rows), users } });
+  } catch (error) { next(error); }
 });
 
 adminRouter.get("/listings", async (req, res, next) => {
   try {
-    const { page, limit, status } = queueQuery.parse(req.query);
-    const where = { status };
+    const { page, limit, status, search } = queueQuery.parse(req.query);
+    const where = {
+      ...(status !== "ALL" ? { status } : {}),
+      ...(search ? { property: { title: { contains: search, mode: "insensitive" as const } } } : {})
+    };
     const [items, total] = await prisma.$transaction([
       prisma.listing.findMany({
         where, skip: (page - 1) * limit, take: limit, orderBy: [{ createdAt: "asc" }, { id: "asc" }],

@@ -159,5 +159,5 @@ function Sell() {
 }
 
 export default function App() {
-  return <AuthProvider><Routes><Route path="/" element={<Home/>}/><Route path="/properties" element={<Properties/>}/><Route path="/login" element={<Auth mode="login"/>}/><Route path="/register" element={<Auth mode="register"/>}/><Route path="/dashboard" element={<RequireAuth><Dashboard/></RequireAuth>}/><Route path="/how-it-works" element={<HowItWorks/>}/><Route path="/sell" element={<Sell/>}/><Route path="*" element={<NotFound/>}/></Routes></AuthProvider>;
+  return <AuthProvider><Routes><Route path="/" element={<Home/>}/><Route path="/properties" element={<Properties/>}/><Route path="/login" element={<Auth mode="login"/>}/><Route path="/register" element={<Auth mode="register"/>}/><Route path="/dashboard/*" element={<RequireAuth><Dashboard/></RequireAuth>}/><Route path="/how-it-works" element={<HowItWorks/>}/><Route path="/sell" element={<Sell/>}/><Route path="*" element={<NotFound/>}/></Routes></AuthProvider>;
 }

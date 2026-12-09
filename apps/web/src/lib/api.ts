@@ -77,8 +77,12 @@ export const registerAccount = (data: { fullName: string; email: string; passwor
 export const login = (data: { email: string; password: string }) =>
   request<{ data: { token: string; user: User } }>("/auth/login", { method: "POST", body: JSON.stringify(data) }, "Sign in failed.").then(r => r.data);
 export const getMe = () => request<{ data: User }>("/auth/me").then(r => r.data);
-export const getMyListings = (page: number) => request<Paged<Listing>>(`/listings/mine${qs({ page, limit: 8 })}`);
+export type Stats = Record<string, number> & { total: number };
+export type ListQuery = { page?: number; limit?: number; status?: string; search?: string };
+export const getMyListings = (p: ListQuery) => request<Paged<Listing>>(`/listings/mine${qs({ limit: 8, ...p })}`);
+export const getMyStats = () => request<{ data: Stats }>("/listings/mine/stats").then(r => r.data);
+export const getAdminStats = () => request<{ data: Stats }>("/admin/stats").then(r => r.data);
 export const createListing = (data: NewListing) => request<{ data: Listing }>("/listings", { method: "POST", body: JSON.stringify(data) }, "Could not create the listing.");
-export const getReviewQueue = (status: string, page: number) => request<Paged<Listing>>(`/admin/listings${qs({ status, page, limit: 8 })}`);
+export const getReviewQueue = (p: ListQuery) => request<Paged<Listing>>(`/admin/listings${qs({ limit: 8, ...p })}`);
 export const reviewListing = (id: string, decision: "PUBLISH" | "REJECT") =>
   request<{ data: Listing }>(`/admin/listings/${id}/review`, { method: "PATCH", body: JSON.stringify({ decision }) }, "Could not save the decision.");
