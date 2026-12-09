@@ -2,13 +2,13 @@ import { randomBytes } from "node:crypto";
 import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
+import { pageMeta, pageQuery } from "../lib/pagination.js";
 import { requireAuth, requireRole, type AuthRequest } from "../middleware/auth.js";
 
 export const listingsRouter = Router();
 
 const listQuery = z.object({
-  page: z.coerce.number().int().min(1).max(10000).catch(1),
-  limit: z.coerce.number().int().min(1).max(24).catch(12),
+  ...pageQuery.shape,
   type: z.enum(["LAND", "RESIDENTIAL", "COMMERCIAL"]).optional().catch(undefined),
   county: z.string().trim().max(80).optional().catch(undefined),
   search: z.string().trim().max(80).optional().catch(undefined)
@@ -32,7 +32,23 @@ listingsRouter.get("/", async (req, res, next) => {
       }),
       prisma.listing.count({ where })
     ]);
-    return res.json({ data: items, pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
+    return res.json({ data: items, pagination: pageMeta(page, limit, total) });
+  } catch (error) { next(error); }
+});
+
+// The signed-in seller's own listings, any status.
+listingsRouter.get("/mine", requireAuth, requireRole("SELLER", "ADMIN"), async (req: AuthRequest, res, next) => {
+  try {
+    const { page, limit } = pageQuery.parse(req.query);
+    const where = { sellerId: req.user!.id };
+    const [items, total] = await prisma.$transaction([
+      prisma.listing.findMany({
+        where, skip: (page - 1) * limit, take: limit, orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+        include: { property: { include: { location: true } } }
+      }),
+      prisma.listing.count({ where })
+    ]);
+    return res.json({ data: items, pagination: pageMeta(page, limit, total) });
   } catch (error) { next(error); }
 });
 

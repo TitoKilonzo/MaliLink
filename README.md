@@ -47,6 +47,13 @@ Demo account is not enabled by default. Register through the application. Seeded
 
 Details and optional steps (demo seed, split deploy, worker): `docs/operations/render.md`.
 
+## Accounts and operations
+- Register as **Buyer** or **Seller**. After signing in you land on `/dashboard`.
+- **Sellers** create listings (they enter `PENDING_REVIEW`) and see their own listings, paged.
+- **Admins** review pending listings (Publish / Reject). Only published listings appear on `/properties`.
+- Make the first admin after registering: `npm run make-admin -- you@example.com` (on Render: run it in the service Shell). Sign out and in again afterwards.
+- Lists are paged server-side: `?page=` and `?limit=` on `/api/listings`, `/api/listings/mine` and `/api/admin/listings`; `/properties` keeps page, category and search in the URL.
+
 ## PWA
 The app is installable on supported browsers over HTTPS. The service worker caches the app shell only; authenticated API responses and private documents are never cached. Android users can use the browser's Install app option or the in-app install prompt when supported.
 

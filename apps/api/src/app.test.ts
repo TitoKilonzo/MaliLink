@@ -74,3 +74,27 @@ describe("validation and auth guards (no database needed)", () => {
     expect(res.status).toBe(404);
   });
 });
+
+describe("session, admin and pagination guards", () => {
+  it("requires auth for /api/auth/me", async () => {
+    expect((await request(app).get("/api/auth/me")).status).toBe(401);
+  });
+  it("requires auth for the admin review queue and decisions", async () => {
+    expect((await request(app).get("/api/admin/listings")).status).toBe(401);
+    expect((await request(app).patch("/api/admin/listings/00000000-0000-4000-8000-000000000001/review").send({ decision: "PUBLISH" })).status).toBe(401);
+  });
+  it("forbids buyers from reading their seller listings", async () => {
+    const res = await request(app).get("/api/listings/mine").set("Authorization", `Bearer ${token(["BUYER"])}`);
+    expect(res.status).toBe(403);
+  });
+});
+
+describe("pageMeta", () => {
+  it("computes pages and neighbours", async () => {
+    const { pageMeta } = await import("./lib/pagination.js");
+    expect(pageMeta(1, 12, 0)).toMatchObject({ pages: 1, hasNext: false, hasPrev: false });
+    expect(pageMeta(2, 10, 25)).toMatchObject({ pages: 3, hasNext: true, hasPrev: true });
+    expect(pageMeta(3, 10, 25)).toMatchObject({ hasNext: false, hasPrev: true });
+  });
+});
+

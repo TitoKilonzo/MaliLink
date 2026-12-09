@@ -9,6 +9,7 @@ import { logger } from "./lib/logger.js";
 import { allowedOrigins } from "./lib/env.js";
 import { authRouter } from "./routes/auth.js";
 import { listingsRouter } from "./routes/listings.js";
+import { adminRouter } from "./routes/admin.js";
 import { healthRouter } from "./routes/health.js";
 import { errorHandler, notFound } from "./middleware/errors.js";
 
@@ -62,6 +63,7 @@ app.use("/api/auth", rateLimit({ windowMs: 15 * 60 * 1000, limit: 30, standardHe
 app.get("/api", (_req, res) => res.json({ service: "MaliLink API", version: "1.0.0" }));
 app.use("/api/auth", authRouter);
 app.use("/api/listings", listingsRouter);
+app.use("/api/admin", adminRouter);
 app.use("/api", notFound);
 
 // Serve the built web app from the same origin when present (single Render web service).

@@ -1,33 +1,11 @@
 import { useEffect, useState } from "react";
-import { Link, Route, Routes, useNavigate } from "react-router-dom";
-import { ArrowRight, BadgeCheck, Building2, CheckCircle2, Compass, Globe2, LandPlot, MapPin, Menu, ShieldCheck, SlidersHorizontal, WalletCards, X } from "lucide-react";
-import { getListings, login, registerAccount } from "./lib/api";
-
-function InstallButton() {
-  const [prompt, setPrompt] = useState<any>(null);
-  useEffect(() => {
-    const handler = (event: Event) => { event.preventDefault(); setPrompt(event); };
-    window.addEventListener("beforeinstallprompt", handler);
-    return () => window.removeEventListener("beforeinstallprompt", handler);
-  }, []);
-  if (!prompt) return null;
-  return <button className="button button-quiet" onClick={async () => { await prompt.prompt(); setPrompt(null); }}>Install app</button>;
-}
-
-function Header() {
-  const [open, setOpen] = useState(false);
-  return <header className="header">
-    <Link to="/" className="brand"><span className="brand-mark">M</span><span>Mali<span className="green">Link</span></span></Link>
-    <nav className={open ? "nav nav-open" : "nav"}>
-      <Link to="/properties">Explore properties</Link>
-      <Link to="/how-it-works">How it works</Link>
-      <Link to="/how-it-works">Our verification</Link>
-      <Link to="/sell">List a property</Link>
-    </nav>
-    <div className="header-actions"><InstallButton /><Link className="button button-quiet desktop-only" to="/login">Sign in</Link><Link className="button button-primary" to="/register">Get started <ArrowRight size={16}/></Link></div>
-    <button className="menu-button" aria-label="Toggle navigation" onClick={() => setOpen(!open)}>{open ? <X/> : <Menu/>}</button>
-  </header>;
-}
+import { Link, Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { ArrowRight, BadgeCheck, Building2, CheckCircle2, Compass, Globe2, LandPlot, MapPin, ShieldCheck, SlidersHorizontal, WalletCards } from "lucide-react";
+import { getListings, registerAccount, type Pagination as PageInfo } from "./lib/api";
+import { AuthProvider, useAuth } from "./lib/auth";
+import { Footer, Header } from "./components/Layout";
+import { Pagination } from "./components/Pagination";
+import Dashboard from "./pages/Dashboard";
 
 const demoCards = [
   { id:"d1", title:"Contemporary family residence", type:"RESIDENTIAL", place:"Kilimani, Nairobi", price:"KES 28.5M", size:"4 bedrooms · 3 bathrooms", image:"https://images.unsplash.com/photo-1600607687939-ce8a6c25118c?w=900&q=85", note:"Illustrative preview" },
@@ -65,7 +43,7 @@ function PropertyCard({ item: raw }: { item: any }) {
 function Home() {
   const [items, setItems] = useState<any[]>(demoCards);
   const [loading, setLoading] = useState(true);
-  useEffect(() => { getListings().then(data => { if (data.length) setItems(data); }).catch(() => undefined).finally(() => setLoading(false)); }, []);
+  useEffect(() => { getListings({ limit: 3 }).then(r => { if (r.data.length) setItems(r.data); }).catch(() => undefined).finally(() => setLoading(false)); }, []);
   return <>
     <Header/>
     <section className="hero">
@@ -86,34 +64,90 @@ function Home() {
   </>;
 }
 
-function Footer() { return <footer className="footer"><div className="brand"><span className="brand-mark">M</span><span>Mali<span className="green">Link</span></span></div><p>Property investment, without borders.</p><div className="footer-links"><Link to="/properties">Explore</Link><Link to="/how-it-works">How it works</Link><Link to="/register">Create account</Link><a href="mailto:hello@malilink.example">Contact</a></div><small>© {new Date().getFullYear()} MaliLink. Property information must be independently verified before purchase.</small></footer>; }
+const PAGE_SIZE = 9;
 
 function Properties() {
-  const [listings, setListings] = useState<any[]>([]);
-  const [type, setType] = useState("ALL");
-  const [search, setSearch] = useState("");
-  useEffect(() => { getListings().then(setListings).catch(() => setListings(demoCards)); }, []);
-  const shown = (listings.length ? listings : demoCards).filter(item => {
-    const n = normalise(item);
-    const itemType = n.type;
-    const title = n.title ?? "";
-    return (type === "ALL" || type === itemType) && title.toLowerCase().includes(search.toLowerCase());
-  });
-  return <><Header/><main className="page-main"><div className="eyebrow">PROPERTY MARKETPLACE</div><h1>Explore property in <span className="green">Kenya.</span></h1><p className="page-lead">Search land, residential and commercial opportunities.</p><div className="filter-bar"><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search property title…"/><select value={type} onChange={e=>setType(e.target.value)}><option value="ALL">All categories</option><option value="LAND">Land</option><option value="RESIDENTIAL">Residential</option><option value="COMMERCIAL">Commercial</option></select><SlidersHorizontal/></div><div className="property-grid">{shown.map(item=><PropertyCard key={item.id} item={item}/>)}</div>{shown.length===0 && <div className="empty-state">No matching properties yet. Try another search.</div>}</main><Footer/></>;
+  const [params, setParams] = useSearchParams();
+  const page = Math.max(1, Number(params.get("page")) || 1);
+  const type = params.get("type") ?? "ALL";
+  const q = params.get("q") ?? "";
+  const [search, setSearch] = useState(q);
+  const [rows, setRows] = useState<any[]>([]);
+  const [info, setInfo] = useState<PageInfo | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [offline, setOffline] = useState(false);
+
+  const update = (next: Record<string, string | number | null>) => {
+    const p = new URLSearchParams(params);
+    for (const [k, v] of Object.entries(next)) { if (v === null || v === "" || v === "ALL" || v === 1) p.delete(k); else p.set(k, String(v)); }
+    setParams(p, { replace: true });
+  };
+
+  // Debounce typing so each keystroke does not hit the API; any filter change returns to page 1.
+  useEffect(() => {
+    if (search === q) return;
+    const t = setTimeout(() => update({ q: search.trim(), page: null }), 350);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search]);
+
+  useEffect(() => {
+    let live = true;
+    setLoading(true);
+    getListings({ page, limit: PAGE_SIZE, ...(type !== "ALL" ? { type } : {}), ...(q ? { search: q } : {}) })
+      .then(r => { if (!live) return; setRows(r.data); setInfo(r.pagination); setOffline(false); if (r.data.length === 0 && r.pagination.pages >= 1 && page > r.pagination.pages) update({ page: r.pagination.pages }); })
+      .catch(() => { if (live) { setOffline(true); setRows([]); setInfo(null); } })
+      .finally(() => { if (live) setLoading(false); });
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, type, q]);
+
+  const noFilters = type === "ALL" && !q;
+  const showDemo = !loading && noFilters && (offline || (info !== null && info.total === 0));
+  const shown = showDemo ? demoCards : rows;
+  return <><Header/><main className="page-main"><div className="eyebrow">PROPERTY MARKETPLACE</div><h1>Explore property in <span className="green">Kenya.</span></h1><p className="page-lead">Search land, residential and commercial opportunities.</p>
+    <div className="filter-bar"><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search property title…" aria-label="Search properties"/><select value={type} onChange={e => update({ type: e.target.value, page: null })} aria-label="Category"><option value="ALL">All categories</option><option value="LAND">Land</option><option value="RESIDENTIAL">Residential</option><option value="COMMERCIAL">Commercial</option></select><SlidersHorizontal/></div>
+    {showDemo && <div className="notice"><MapPin/><p>No live listings yet. These are illustrative previews.</p></div>}
+    {loading && <p className="muted">Loading properties…</p>}
+    <div className="property-grid">{shown.map(item => <PropertyCard key={item.id} item={item}/>)}</div>
+    {!loading && !showDemo && shown.length === 0 && <div className="empty-state">No matching properties. Try another search.</div>}
+    {!showDemo && info && <Pagination info={info} onPage={p => { update({ page: p }); window.scrollTo({ top: 0, behavior: "smooth" }); }}/>}
+  </main><Footer/></>;
 }
 
 function Auth({ mode }: { mode: "login" | "register" }) {
-  const [error, setError] = useState(""); const [busy,setBusy]=useState(false); const navigate=useNavigate();
+  const [error, setError] = useState(""); const [busy, setBusy] = useState(false);
+  const navigate = useNavigate(); const location = useLocation();
+  const { user, signIn } = useAuth();
+  // Return to the page the user was sent here from, otherwise the dashboard.
+  const from = (location.state as { from?: string } | null)?.from;
+  const destination = from && from.startsWith("/") && !from.startsWith("//") ? from : "/dashboard";
+  if (user) return <Navigate to={destination} replace />;
   const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault(); setBusy(true); setError("");
     const form = new FormData(e.currentTarget);
+    const email = String(form.get("email")).trim(); const password = String(form.get("password"));
     try {
-      if (mode === "register") await registerAccount({ fullName:String(form.get("name")), email:String(form.get("email")), password:String(form.get("password")), accountType:String(form.get("accountType")) === "SELLER" ? "SELLER" : "BUYER" });
-      else { const data = await login({ email:String(form.get("email")), password:String(form.get("password")) }); sessionStorage.setItem("malilink_access_token", data.token); }
-      navigate(mode === "register" ? "/login" : "/");
-    } catch (err) { setError(err instanceof Error ? err.message : "Something went wrong."); } finally { setBusy(false); }
+      if (mode === "register") {
+        await registerAccount({ fullName: String(form.get("name")).trim(), email, password, accountType: String(form.get("accountType")) === "SELLER" ? "SELLER" : "BUYER" });
+      }
+      await signIn(email, password);
+      navigate(destination, { replace: true });
+    } catch (err) { setError(err instanceof Error ? err.message : "Something went wrong."); setBusy(false); }
   };
-  return <div className="auth-layout"><Link to="/" className="back-link">← Back to MaliLink</Link><div className="auth-card"><div className="brand"><span className="brand-mark">M</span><span>Mali<span className="green">Link</span></span></div><div className="eyebrow">{mode==="login"?"WELCOME BACK":"START YOUR JOURNEY"}</div><h1>{mode==="login"?"Sign in to your account":"Create your account"}</h1><p>{mode==="login"?"Continue your property journey.":"Discover property with more clarity and confidence."}</p><form onSubmit={submit}>{mode==="register"&&<label>Full name<input name="name" required minLength={2} autoComplete="name"/></label>}{mode==="register"&&<label>I want to<select name="accountType" defaultValue={new URLSearchParams(window.location.search).get("role")==="seller"?"SELLER":"BUYER"}><option value="BUYER">Buy or invest in property</option><option value="SELLER">List a property</option></select></label>}<label>Email address<input type="email" name="email" required autoComplete="email"/></label><label>Password<input type="password" name="password" required minLength={12} maxLength={72} autoComplete={mode==="login"?"current-password":"new-password"}/><small>Use at least 12 characters.</small></label>{error&&<div className="form-error">{error}</div>}<button className="button button-primary full" disabled={busy}>{busy?"Please wait…":mode==="login"?"Sign in":"Create account"} <ArrowRight size={16}/></button></form><p className="auth-switch">{mode==="login"?"New to MaliLink?":"Already have an account?"} <Link to={mode==="login"?"/register":"/login"}>{mode==="login"?"Create an account":"Sign in"}</Link></p><small className="legal-note">By continuing, you agree to the applicable terms and privacy notice. Production identity verification requires configured providers.</small></div></div>;
+  return <div className="auth-layout"><Link to="/" className="back-link">← Back to MaliLink</Link><div className="auth-card"><div className="brand"><span className="brand-mark">M</span><span>Mali<span className="green">Link</span></span></div><div className="eyebrow">{mode==="login"?"WELCOME BACK":"START YOUR JOURNEY"}</div><h1>{mode==="login"?"Sign in to your account":"Create your account"}</h1><p>{mode==="login"?"Continue your property journey.":"Discover property with more clarity and confidence."}</p>{from && mode==="login" && <div className="form-ok">Sign in to continue.</div>}<form onSubmit={submit}>{mode==="register"&&<label>Full name<input name="name" required minLength={2} autoComplete="name"/></label>}{mode==="register"&&<label>I want to<select name="accountType" defaultValue={new URLSearchParams(location.search).get("role")==="seller"?"SELLER":"BUYER"}><option value="BUYER">Buy or invest in property</option><option value="SELLER">List a property</option></select></label>}<label>Email address<input type="email" name="email" required autoComplete="email"/></label><label>Password<input type="password" name="password" required minLength={mode==="register"?12:1} maxLength={72} autoComplete={mode==="login"?"current-password":"new-password"}/>{mode==="register"&&<small>Use at least 12 characters.</small>}</label>{error&&<div className="form-error">{error}</div>}<button className="button button-primary full" disabled={busy}>{busy?"Please wait…":mode==="login"?"Sign in":"Create account"} <ArrowRight size={16}/></button></form><p className="auth-switch">{mode==="login"?"New to MaliLink?":"Already have an account?"} <Link to={mode==="login"?"/register":"/login"} state={location.state}>{mode==="login"?"Create an account":"Sign in"}</Link></p><small className="legal-note">By continuing, you agree to the applicable terms and privacy notice. Production identity verification requires configured providers.</small></div></div>;
+}
+
+function RequireAuth({ children }: { children: React.ReactElement }) {
+  const { user, loading } = useAuth();
+  const location = useLocation();
+  if (loading) return <div className="boot">Loading…</div>;
+  if (!user) return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
+  return children;
+}
+
+function NotFound() {
+  return <><Header/><main className="page-main narrow"><div className="eyebrow">404</div><h1>Page not <span className="green">found.</span></h1><p className="page-lead">That page does not exist.</p><Link to="/" className="button button-primary">Back to home</Link></main><Footer/></>;
 }
 
 function HowItWorks() {
@@ -125,5 +159,5 @@ function Sell() {
 }
 
 export default function App() {
-  return <Routes><Route path="/" element={<Home/>}/><Route path="/properties" element={<Properties/>}/><Route path="/login" element={<Auth mode="login"/>}/><Route path="/register" element={<Auth mode="register"/>}/><Route path="/how-it-works" element={<HowItWorks/>}/><Route path="/sell" element={<Sell/>}/><Route path="*" element={<Home/>}/></Routes>;
+  return <AuthProvider><Routes><Route path="/" element={<Home/>}/><Route path="/properties" element={<Properties/>}/><Route path="/login" element={<Auth mode="login"/>}/><Route path="/register" element={<Auth mode="register"/>}/><Route path="/dashboard" element={<RequireAuth><Dashboard/></RequireAuth>}/><Route path="/how-it-works" element={<HowItWorks/>}/><Route path="/sell" element={<Sell/>}/><Route path="*" element={<NotFound/>}/></Routes></AuthProvider>;
 }

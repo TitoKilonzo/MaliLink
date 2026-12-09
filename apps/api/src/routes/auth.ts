@@ -4,7 +4,7 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
-import { JWT_AUDIENCE, JWT_ISSUER } from "../middleware/auth.js";
+import { JWT_AUDIENCE, JWT_ISSUER, requireAuth, type AuthRequest } from "../middleware/auth.js";
 
 export const authRouter = Router();
 
@@ -59,5 +59,14 @@ authRouter.post("/login", async (req, res, next) => {
       audience: JWT_AUDIENCE
     });
     return res.json({ data: { token, user: { id: user.id, email: user.email, fullName: user.fullName, roles: user.roles } } });
+  } catch (error) { next(error); }
+});
+
+// Current user, read fresh from the database so suspended accounts and role changes take effect immediately.
+authRouter.get("/me", requireAuth, async (req: AuthRequest, res, next) => {
+  try {
+    const user = await prisma.user.findUnique({ where: { id: req.user!.id } });
+    if (!user || user.status !== "ACTIVE") return res.status(401).json({ error: { code: "INVALID_SESSION", message: "Your session is invalid or expired." } });
+    return res.json({ data: { id: user.id, email: user.email, fullName: user.fullName, roles: user.roles } });
   } catch (error) { next(error); }
 });

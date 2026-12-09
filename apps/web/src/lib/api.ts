@@ -1,36 +1,72 @@
 // Same-origin by default (the API serves the web app on Render); override with VITE_API_URL for a split deploy.
 const API = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, "") || "/api";
+const TOKEN_KEY = "malilink_access_token";
+
+export type Pagination = { page: number; limit: number; total: number; pages: number; hasNext: boolean; hasPrev: boolean };
+export type Paged<T> = { data: T[]; pagination: Pagination };
+export type Listing = {
+  id: string; price: string; currency: string; status: string; createdAt?: string;
+  property: {
+    title: string; description: string; type: string; reference: string;
+    sizeValue?: string | null; sizeUnit?: string | null; bedrooms?: number | null;
+    bathrooms?: number | null; location: { county: string; locality: string }; media?: { storageKey: string }[];
+  };
+  seller?: { fullName: string; email: string };
+};
+export type User = { id: string; email: string; fullName: string; roles: string[] };
+export type NewListing = {
+  title: string; description: string; type: "LAND" | "RESIDENTIAL" | "COMMERCIAL"; county: string; locality: string;
+  price: number; sizeValue?: number; sizeUnit?: string; bedrooms?: number; bathrooms?: number;
+};
+
+export class ApiError extends Error {
+  constructor(message: string, public status: number) { super(message); }
+}
+
+export const tokenStore = {
+  get: () => { try { return sessionStorage.getItem(TOKEN_KEY); } catch { return null; } },
+  set: (t: string) => { try { sessionStorage.setItem(TOKEN_KEY, t); } catch { /* storage unavailable */ } },
+  clear: () => { try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* storage unavailable */ } }
+};
+
+let onUnauthorized: (() => void) | undefined;
+export function setUnauthorizedHandler(fn: () => void) { onUnauthorized = fn; }
 
 async function readJson(response: Response): Promise<any> {
   try { return await response.json(); } catch { return {}; }
 }
-export type Listing = {
-  id: string; price: string; currency: string; status: string;
-  property: {
-    title: string; description: string; type: string; reference: string;
-    sizeValue?: string | null; sizeUnit?: string | null; bedrooms?: number | null;
-    bathrooms?: number | null; location: { county: string; locality: string };
-  };
+
+async function request<T>(path: string, init: RequestInit = {}, fallback = "Request failed."): Promise<T> {
+  const token = tokenStore.get();
+  const headers: Record<string, string> = { ...(init.body ? { "Content-Type": "application/json" } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) };
+  let response: Response;
+  try { response = await fetch(`${API}${path}`, { ...init, headers }); }
+  catch { throw new ApiError("Cannot reach the server. Check your connection and try again.", 0); }
+  const json = await readJson(response);
+  if (!response.ok) {
+    // An expired or invalid session on an authenticated call: drop it so the app sends the user to sign in.
+    if (response.status === 401 && token && !path.startsWith("/auth/login")) { tokenStore.clear(); onUnauthorized?.(); }
+    throw new ApiError(json.error?.message ?? fallback, response.status);
+  }
+  return json as T;
+}
+
+const qs = (params: Record<string, string | number | undefined>) => {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "") q.set(k, String(v));
+  const s = q.toString();
+  return s ? `?${s}` : "";
 };
-export async function getListings(): Promise<Listing[]> {
-  const response = await fetch(`${API}/listings?limit=12`);
-  if (!response.ok) throw new Error("Unable to load properties.");
-  const json = await response.json();
-  return json.data as Listing[];
-}
-export async function registerAccount(data: { fullName: string; email: string; password: string; accountType?: "BUYER" | "SELLER" }) {
-  const response = await fetch(`${API}/auth/register`, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data)
-  });
-  const json = await readJson(response);
-  if (!response.ok) throw new Error(json.error?.message ?? "Registration failed.");
-  return json.data;
-}
-export async function login(data: { email: string; password: string }) {
-  const response = await fetch(`${API}/auth/login`, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data)
-  });
-  const json = await readJson(response);
-  if (!response.ok) throw new Error(json.error?.message ?? "Sign in failed.");
-  return json.data;
-}
+
+export const getListings = (p: { page?: number; limit?: number; type?: string; search?: string } = {}) =>
+  request<Paged<Listing>>(`/listings${qs(p)}`, {}, "Unable to load properties.");
+export const registerAccount = (data: { fullName: string; email: string; password: string; accountType?: "BUYER" | "SELLER" }) =>
+  request<{ data: unknown }>("/auth/register", { method: "POST", body: JSON.stringify(data) }, "Registration failed.");
+export const login = (data: { email: string; password: string }) =>
+  request<{ data: { token: string; user: User } }>("/auth/login", { method: "POST", body: JSON.stringify(data) }, "Sign in failed.").then(r => r.data);
+export const getMe = () => request<{ data: User }>("/auth/me").then(r => r.data);
+export const getMyListings = (page: number) => request<Paged<Listing>>(`/listings/mine${qs({ page, limit: 8 })}`);
+export const createListing = (data: NewListing) => request<{ data: Listing }>("/listings", { method: "POST", body: JSON.stringify(data) }, "Could not create the listing.");
+export const getReviewQueue = (status: string, page: number) => request<Paged<Listing>>(`/admin/listings${qs({ status, page, limit: 8 })}`);
+export const reviewListing = (id: string, decision: "PUBLISH" | "REJECT") =>
+  request<{ data: Listing }>(`/admin/listings/${id}/review`, { method: "PATCH", body: JSON.stringify({ decision }) }, "Could not save the decision.");

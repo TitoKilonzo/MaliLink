@@ -29,7 +29,7 @@ services:
       - key: JWT_ACCESS_SECRET
         generateValue: true
       - key: ACCESS_TOKEN_TTL
-        value: 15m
+        value: 1h
       - key: PAYMENTS_ENABLED
         value: "false"
       # Only needed if the web app is hosted on a different origin than the API:
