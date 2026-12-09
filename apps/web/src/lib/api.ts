@@ -1,5 +1,17 @@
-// Same-origin by default (the API serves the web app on Render); override with VITE_API_URL for a split deploy.
-const API = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, "") || "/api";
+// Same-origin ("/api") by default: the API serves the web app. VITE_API_URL is only honoured for a split deploy,
+// and a localhost value baked in at build time is ignored when the app is not itself running on localhost.
+function resolveApiBase(): string {
+  const configured = (import.meta.env.VITE_API_URL as string | undefined)?.trim().replace(/\/$/, "");
+  if (!configured) return "/api";
+  try {
+    const host = new URL(configured, window.location.origin).hostname;
+    const isLocalTarget = host === "localhost" || host === "127.0.0.1" || host === "[::1]";
+    const isLocalPage = ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+    if (isLocalTarget && !isLocalPage) return "/api";
+  } catch { return "/api"; }
+  return configured;
+}
+const API = resolveApiBase();
 const TOKEN_KEY = "malilink_access_token";
 
 export type Pagination = { page: number; limit: number; total: number; pages: number; hasNext: boolean; hasPrev: boolean };
